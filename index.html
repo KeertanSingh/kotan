@@ -182,17 +182,10 @@ body.kb .members,body.kb #tray{display:none!important}
   </nav>
   <div class="glass tray" id="tray"></div>
   <div class="glass pop" id="pop">
-    <small>Share quality (when I share)</small>
-    <select id="qual" title="Share quality">
+    <select id="qual" title="Quality">
       <option value="1920x1080x30">1080p · 30 fps</option>
       <option value="1920x1080x60">1080p · 60 fps</option>
       <option value="1280x720x30">720p · 30 fps</option>
-    </select>
-    <small>My data usage (what I receive)</small>
-    <select id="dataq" title="Data usage">
-      <option value="auto">Auto</option>
-      <option value="low">Data saver</option>
-      <option value="high">High quality</option>
     </select>
     <button class="btn gold" id="shareBtn">Share screen</button>
       <button class="btn" id="fileBtn">Play a video file</button>
@@ -280,12 +273,6 @@ function setChat(open){$('#room').classList.toggle('nochat',!open); if(open){$('
 $('#chatBtn').onclick=()=>setChat($('#room').classList.contains('nochat'));
 $('#chatClose').onclick=()=>setChat(false);
 $('#count').onclick=()=>$('#members').classList.toggle('open');
-
-/* data usage: each viewer picks how much the sharer sends them (phones on mobile data default to Data saver) */
-const nc=navigator.connection;
-let myQ=store.get('ch_dq')||((nc&&(nc.saveData||nc.type==='cellular'||/^(slow-2g|2g|3g)$/.test(nc.effectiveType||'')))?'low':'auto');
-$('#dataq').value=myQ;
-$('#dataq').onchange=e=>{myQ=e.target.value;store.set('ch_dq',myQ);if(current)current.sendViewQ({l:myQ});toast(myQ==='low'?'Data saver on':myQ==='high'?'High quality':'Auto quality')};
 
 /* remember quality choice */
 try{localStorage.removeItem('ch_q')}catch(e){}
@@ -389,16 +376,13 @@ function enter(code){
   const [sendReact,getReact]=room.makeAction('react');
   const [sendTyping,getTyping]=room.makeAction('typing');
   const [sendKick,getKick]=room.makeAction('kick');
-  const [sendViewQ,getViewQ]=room.makeAction('viewq');
-  R.qlv=new Map(); R.sendViewQ=sendViewQ;
-  getViewQ((d,id)=>{if(d&&LV[d.l]){R.qlv.set(id,d.l);if(R.stream)setTimeout(()=>tune(R),300)}});
   R.sendChat=sendChat; R.sendShare=sendShare; R.sendReact=sendReact; R.sendTyping=sendTyping; R.sendKick=sendKick; R.sendMeta=sendMeta;
   R.typTimer=setInterval(showTyping,1000); keepAwake();
   $('#msgs').innerHTML=''; updateRoomUI(); sys('You joined the room.');
   const nm=id=>R.peers.get(id)?.name||'Guest';
 
   room.onPeerJoin(id=>{
-    R.peers.set(id,{name:'Guest'}); sendHello({name:me.name},id); sendViewQ({l:myQ},id);
+    R.peers.set(id,{name:'Guest'}); sendHello({name:me.name},id);
     if(R.own) sendMeta({name:R.name,pub:R.pub,locked:!!R.locked},id);
     if(R.stream){room.addStream(R.stream,id);sendShare(true,id);setTimeout(()=>tune(R),1200)}
     updateRoomUI();
@@ -476,30 +460,18 @@ function stopShare(silent){
   $('#shareBtn').textContent='Share screen'; $('#shareBig').classList.remove('hide'); $('#fileBig').classList.remove('hide'); $('#vid').muted=false;
 }
 // Preserve source resolution and restore the previous high-quality bitrate targets.
-// What the sharer sends to each viewer, chosen by that viewer (Data usage in the gear panel)
-const LV={
-  high:{br:5e6,br60:8e6,scale:1,fps:0,dp:'maintain-resolution',abr:128000},
-  auto:{br:2.5e6,br60:3.5e6,scale:1,fps:0,dp:'balanced',abr:96000},
-  low:{br:.8e6,br60:.8e6,scale:2,fps:24,dp:'balanced',abr:48000}
-};
 function tune(R){
   try{
     const peers=R.room.getPeers?.()||{};
-    Object.entries(peers).forEach(([id,pc])=>{
-      const L=LV[R.qlv&&R.qlv.get(id)]||LV.auto;
-      pc.getSenders?.().forEach(s=>{
-        if(s.track?.kind==='audio'){const q=s.getParameters();q.encodings=q.encodings?.length?q.encodings:[{}];q.encodings[0].maxBitrate=L.abr;s.setParameters(q).catch(()=>{});return}
-        if(s.track?.kind!=='video') return;
-        const p=s.getParameters();
-        p.encodings=p.encodings?.length?p.encodings:[{}];
-        const e=p.encodings[0];
-        e.maxBitrate=$('#qual').value.endsWith('x60')?L.br60:L.br;
-        e.scaleResolutionDownBy=L.scale;
-        if(L.fps)e.maxFramerate=L.fps;else delete e.maxFramerate;
-        p.degradationPreference=L.dp;
-        s.setParameters(p).catch(()=>{});
-      });
-    });
+    Object.values(peers).forEach(pc=>pc.getSenders?.().forEach(s=>{
+      if(s.track?.kind==='audio'){const q=s.getParameters();q.encodings=q.encodings?.length?q.encodings:[{}];q.encodings[0].maxBitrate=128000;s.setParameters(q).catch(()=>{});return}
+      if(s.track?.kind!=='video') return;
+      const p=s.getParameters();
+      p.encodings=p.encodings?.length?p.encodings:[{}];
+      p.encodings[0].maxBitrate=($('#qual').value.endsWith('x60')?8:5)*1e6;
+      p.degradationPreference='maintain-resolution';
+      s.setParameters(p).catch(()=>{});
+    }));
   }catch{}
 }
 /* play a local video file for the whole room */
